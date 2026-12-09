@@ -15,10 +15,10 @@ input_file_regex: ".*\\.pdf"
 
 # Shared API key and model IDs live in ~/.config/parsemedicalexams/.env
 # You can still override them here if needed:
-# extract_model_id: "google/gemini-3.7-flash"
-# summarize_model_id: "google/gemini-3.7-flash"
-# self_consistency_model_id: "google/gemini-3.7-flash"
-# validation_model_id: "anthropic/claude-haiku-4.5"
+# extract_model_id: "codex/gpt-6.2-sol"
+# summarize_model_id: "codex/gpt-6.2-sol"
+# self_consistency_model_id: "codex/gpt-6.2-sol"
+# validation_model_id: "codex/gpt-6.2-sol"
 # Gateway authentication uses AGENTBRIDGE_API_KEY.
 # openrouter_base_url: "http://127.0.0.1:8082/api/v1"
 

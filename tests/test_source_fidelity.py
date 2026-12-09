@@ -162,7 +162,7 @@ def test_unknown_clinical_date_survives_scan_filename_birth_and_validity_dates(
             department=None,
         ),
     )
-    monkeypatch.setattr(pipeline, "copy_source_pdf", lambda *args: None)
+    monkeypatch.setattr(pipeline, "copy_source_pdf", lambda *args, **kwargs: None)
     monkeypatch.setattr(pipeline, "persist_temp_images", lambda *args: [image])
     monkeypatch.setattr(pipeline, "extract_pdf_page_text", lambda *args: "")
     monkeypatch.setattr(

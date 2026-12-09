@@ -8,6 +8,7 @@ from openai import OpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from parsemedicalexams.agentbridge import model_id as gateway_model
+from parsemedicalexams.agentbridge import reasoning_options
 
 from .models import ExamRecord
 from .utils import load_prompt, require_completion_text
@@ -61,6 +62,7 @@ def _llm_summarize(
     """Make a single LLM summarization call."""
     completion = client.chat.completions.create(
         model=gateway_model(model_id),
+        **reasoning_options(model_id),
         messages=messages,
         temperature=0.1,
         max_tokens=4000,

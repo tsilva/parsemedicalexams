@@ -5,6 +5,7 @@ import pytest
 
 from parsemedicalexams.extraction import (
     classify_document,
+    _create_classification_completion,
     score_transcription_confidence,
     validate_transcription,
     vote_on_best_result,
@@ -59,6 +60,21 @@ def make_tool_call(arguments):
             )
         )
     ]
+
+
+def test_default_model_requests_high_reasoning_for_classification_and_summary():
+    model = "codex/gpt-6.2-sol"
+    client = FakeClient(make_completion("Synthetic output."))
+    messages = [{"role": "user", "content": "Synthetic exam."}]
+
+    _create_classification_completion(
+        client, model_id=model, messages=messages, temperature=0, max_tokens=100
+    )
+    _llm_summarize(messages, model, client)
+
+    assert len(client.calls) == 2
+    assert all(call["model"] == model for call in client.calls)
+    assert all(call["reasoning_effort"] == "high" for call in client.calls)
 
 
 def test_extract_completion_text_returns_stripped_text():

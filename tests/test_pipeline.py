@@ -643,3 +643,35 @@ def test_run_profile_returns_false_when_post_extraction_validation_fails(tmp_pat
     )
 
     assert pipeline.run_profile("test", make_args()) is False
+
+
+def test_run_profile_reuses_validation_and_detects_same_mtime_pdf_edit(tmp_path, monkeypatch):
+    import os
+
+    config = patch_profile_loading(monkeypatch, tmp_path)
+    source = config.input_path / "exam.pdf"
+    source.write_bytes(b"first")
+    calls = []
+
+    def fake_pipeline(profile, config, args, mode, pdf_files, verify_sources):
+        calls.append(verify_sources)
+        folder = config.output_path / source.stem
+        folder.mkdir(exist_ok=True)
+        (folder / source.name).write_bytes(source.read_bytes())
+        (folder / ".skip").write_text("synthetic", encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(pipeline, "_run_profile_pipeline", fake_pipeline)
+    assert pipeline.run_profile("test", make_args()) is True
+    assert pipeline.run_profile("test", make_args()) is True
+    assert calls == [{source}]
+
+    previous = source.stat()
+    source.write_bytes(b"later")
+    os.utime(source, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    assert pipeline.run_profile("test", make_args()) is True
+    assert calls == [{source}, {source}]
+
+    (config.output_path / source.stem / ".skip").unlink()
+    assert pipeline.run_profile("test", make_args()) is True
+    assert calls == [{source}, {source}, {source}]

@@ -7,6 +7,7 @@ from openai import OpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from parsemedicalexams.agentbridge import model_id as gateway_model
+from parsemedicalexams.agentbridge import reasoning_options
 
 from .config import get_cache_dir
 from .models import ALLOWED_CATEGORIES, ExamCategory, StandardizedExamEntry
@@ -103,6 +104,7 @@ def standardize_exam_types(
         ]
         completion = client.chat.completions.create(
             model=gateway_model(model_id),
+            **reasoning_options(model_id),
             messages=messages,
             temperature=0.1,
             max_tokens=4000,

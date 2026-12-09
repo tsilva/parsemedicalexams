@@ -41,11 +41,12 @@ from .extraction import (
     transcribe_page,
     transcribe_with_retry,
 )
+from .incremental import RunCache, artifact_stamp, capture_inputs, input_digest, known_file_digest
 from .models import ExamRecord
 from .regeneration import regenerate_summaries
 from .standardization import standardize_exam_types
 from .summarization import summarize_document
-from .utils import extract_dates_from_text, setup_logging
+from .utils import PROMPTS_DIR, extract_dates_from_text, setup_logging
 from .validation import (
     build_no_readable_text_marker,
     build_non_discrete_chart_marker,
@@ -176,6 +177,7 @@ def select_documents_to_process(
     output_path: Path,
     document: str | None,
     reprocess_all: bool,
+    verify_sources: set[Path] | None = None,
 ) -> tuple[list[Path], int]:
     """Select which documents should be processed for a run."""
     already_processed = 0
@@ -199,7 +201,12 @@ def select_documents_to_process(
         if not _source_pdf_is_available(pdf_path):
             continue
         try:
-            output_issue = get_document_output_issue(pdf_path, output_path)
+            if verify_sources and pdf_path in verify_sources:
+                output_issue = get_document_output_issue(
+                    pdf_path, output_path, verify_source_content=True
+                )
+            else:
+                output_issue = get_document_output_issue(pdf_path, output_path)
         except FileNotFoundError:
             logger.warning("Skipping source PDF that disappeared while scanning: %s", pdf_path)
             continue
@@ -481,6 +488,7 @@ def process_single_pdf(
     profile_context: str = "",
     birth_date: str | None = None,
     force_regenerate_images: bool = False,
+    verify_source_content: bool = False,
 ) -> int | None | str:
     """Process a single PDF and return page count, None on failure, or 'skipped'."""
     doc_stem = pdf_path.stem
@@ -489,7 +497,7 @@ def process_single_pdf(
     working_pdf_path = pdf_path
     existing_output_pdf = doc_output_dir / pdf_path.name
     source_changed = existing_output_pdf.exists() and not pdf_copy_is_current(
-        pdf_path, existing_output_pdf,
+        pdf_path, existing_output_pdf, verify_content=verify_source_content,
     )
     if existing_output_pdf.exists() and not source_changed:
         working_pdf_path = existing_output_pdf
@@ -580,7 +588,7 @@ def process_single_pdf(
                 doc_stem,
                 remove_images=True,
             )
-            copy_source_pdf(pdf_path, doc_output_dir)
+            copy_source_pdf(pdf_path, doc_output_dir, force=source_changed)
             write_skip_marker(
                 doc_output_dir,
                 pdf_path.name,
@@ -598,7 +606,7 @@ def process_single_pdf(
         )
         remove_skip_marker(doc_output_dir)
 
-        copy_source_pdf(pdf_path, doc_output_dir)
+        copy_source_pdf(pdf_path, doc_output_dir, force=source_changed)
         image_paths = existing_images or persist_temp_images(temp_image_paths, doc_output_dir)
 
         exam_name = classification.exam_name_raw or doc_stem
@@ -976,7 +984,97 @@ def run_profile(profile_name: str, args: Namespace) -> bool:
         config.max_workers = args.workers
     if args.pattern:
         config.input_file_regex = args.pattern
-    config.dry_run = resolve_run_mode(args) == RunMode.DRY_RUN
+    mode = resolve_run_mode(args)
+    config.dry_run = mode == RunMode.DRY_RUN
+    if mode in {RunMode.DRY_RUN, RunMode.AUDIT}:
+        return _run_profile_pipeline(profile, config, args, mode)
+
+    cache = RunCache(config.output_path, (
+        str(config.input_path),
+        config.input_file_regex,
+        config.openrouter_base_url,
+        config.extract_model_id,
+        config.self_consistency_model_id,
+        config.summarize_model_id,
+        config.validation_model_id,
+        config.n_extractions,
+        config.summarize_max_input_tokens,
+        build_profile_context(profile),
+        profile.birth_date,
+    ))
+    with cache.locked() as previous:
+        if mode != RunMode.PROCESS or args.document or args.reprocess_all:
+            cache.invalidate()
+            return _run_profile_pipeline(profile, config, args, mode)
+
+        try:
+            pdf_files = discover_pdf_files(config.input_path, config.input_file_regex)
+        except OSError as exc:
+            logger.error(str(exc))
+            return False
+        if not pdf_files:
+            cache.invalidate()
+            logger.warning("No PDF files found. Check INPUT_PATH and INPUT_FILE_REGEX.")
+            return True
+
+        settings_files = [*PROMPTS_DIR.glob("*.md"), *Path(__file__).parent.glob("*.py")]
+        previous_inputs = previous.get("inputs", {})
+        inputs = capture_inputs([*pdf_files, *settings_files], previous_inputs)
+        artifacts = _validated_exam_artifacts(config.output_path, pdf_files) if previous else None
+        if cache.matches(previous, inputs, artifacts):
+            if inputs != previous_inputs:
+                cache.save(inputs, artifacts)
+            print("Up to date: exam inputs and validated outputs match the last successful run.")
+            return True
+
+        cache.invalidate()
+        verify_sources = {
+            path for path in pdf_files
+            if artifacts is None or artifacts != previous.get("artifacts")
+            or known_file_digest(inputs, path) != known_file_digest(previous_inputs, path)
+        }
+        if not _run_profile_pipeline(profile, config, args, mode, pdf_files, verify_sources):
+            return False
+        try:
+            latest_pdfs = discover_pdf_files(config.input_path, config.input_file_regex)
+        except OSError as exc:
+            logger.error(str(exc))
+            return False
+        latest = capture_inputs([*latest_pdfs, *settings_files], inputs)
+        if inputs is not None and input_digest(inputs) != input_digest(latest):
+            logger.error("Exam inputs changed during processing. Rerun this profile.")
+            return False
+        if inputs is not None:
+            cache.save(latest, _validated_exam_artifacts(config.output_path, pdf_files))
+        return True
+
+
+def _validated_exam_artifacts(output_path: Path, sources: list[Path]) -> str | None:
+    """Check the metadata of files covered by the existing bundle validator."""
+    paths: set[Path] = set()
+    try:
+        for folder in output_path.iterdir():
+            if not folder.is_dir() or folder.name == "logs":
+                continue
+            paths.add(folder)
+            paths.update(
+                path for path in folder.iterdir()
+                if path.suffix.lower() in {".pdf", ".md", ".jpg"} or path.name == ".skip"
+            )
+    except OSError:
+        return None
+    for source in sources:
+        folder = output_path / source.stem
+        if folder / source.name not in paths:
+            return None
+        if folder / ".skip" not in paths and folder / f"{source.stem}.summary.md" not in paths:
+            return None
+    return artifact_stamp(paths)
+
+
+def _run_profile_pipeline(
+    profile, config, args, mode, pdf_files=None, verify_sources=None
+) -> bool:
 
     log_dir = config.output_path / "logs"
     setup_logging(log_dir, clear_logs=True)
@@ -1010,7 +1108,6 @@ def run_profile(profile_name: str, args: Namespace) -> bool:
     if profile_context:
         logger.info("Profile context injected into extraction prompt")
 
-    mode = resolve_run_mode(args)
     if mode in {RunMode.REGENERATE, RunMode.RESUMMARIZE}:
         doc_filter = args.document if mode == RunMode.RESUMMARIZE else None
         mode_label = "Resummarize" if mode == RunMode.RESUMMARIZE else "Regeneration"
@@ -1039,15 +1136,16 @@ def run_profile(profile_name: str, args: Namespace) -> bool:
             label=f"{mode_label} validation",
         )
 
-    try:
-        pdf_files = discover_pdf_files(
-            config.input_path,
-            config.input_file_regex,
-            document=args.document,
-        )
-    except PermissionError as exc:
-        logger.error(str(exc))
-        return False
+    if pdf_files is None:
+        try:
+            pdf_files = discover_pdf_files(
+                config.input_path,
+                config.input_file_regex,
+                document=args.document,
+            )
+        except PermissionError as exc:
+            logger.error(str(exc))
+            return False
     logger.info("Found %s PDF files matching pattern", len(pdf_files))
 
     if not pdf_files:
@@ -1078,6 +1176,7 @@ def run_profile(profile_name: str, args: Namespace) -> bool:
             config.output_path,
             document=args.document,
             reprocess_all=args.reprocess_all,
+            verify_sources=verify_sources,
         )
     except ValueError as exc:
         logger.error(str(exc))
@@ -1137,6 +1236,11 @@ def run_profile(profile_name: str, args: Namespace) -> bool:
                 profile_context=profile_context,
                 birth_date=profile.birth_date,
                 force_regenerate_images=bool(args.document),
+                verify_source_content=bool(
+                    args.document
+                    or args.reprocess_all
+                    or (verify_sources and pdf_path in verify_sources)
+                ),
             )
         except Exception:
             logger.exception("Failed to process %s", pdf_path.name)

@@ -18,6 +18,7 @@ from openai.types.chat import (
 from pydantic import BaseModel, Field
 
 from parsemedicalexams.agentbridge import model_id as gateway_model
+from parsemedicalexams.agentbridge import reasoning_options
 
 from .utils import (
     extract_completion_text,
@@ -151,6 +152,7 @@ def _create_classification_completion(
         "tools": CLASSIFICATION_TOOLS,
         "tool_choice": CLASSIFICATION_TOOL_CHOICE,
     }
+    kwargs.update(reasoning_options(model_id))
     if extra_body is not None:
         kwargs["extra_body"] = extra_body
     return client.chat.completions.create(**kwargs)
@@ -230,6 +232,7 @@ def vote_on_best_result(
     ]
     completion = client.chat.completions.create(
         model=gateway_model(model_id),
+        **reasoning_options(model_id),
         temperature=0.1,
         messages=messages,
     )
@@ -373,6 +376,7 @@ def transcribe_page(
     ]
     completion = client.chat.completions.create(
         model=gateway_model(model_id),
+        **reasoning_options(model_id),
         messages=messages,
         temperature=temperature,
         max_tokens=16384,
@@ -534,6 +538,7 @@ Is this a refusal to transcribe medical content? Reply with only "yes" or "no"."
     try:
         response = client.chat.completions.create(
             model=gateway_model(model_id),
+            **reasoning_options(model_id),
             messages=[{"role": "user", "content": prompt}],
             temperature=0,
             max_tokens=10,
@@ -592,6 +597,7 @@ def score_transcription_confidence(
     ]
     completion = client.chat.completions.create(
         model=gateway_model(model_id),
+        **reasoning_options(model_id),
         temperature=0.1,
         messages=messages,
     )

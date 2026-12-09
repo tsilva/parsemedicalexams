@@ -11,6 +11,7 @@ from parsemedicalexams.config import (
     ExtractionConfig,
     ProfileConfig,
     migrate_env_file,
+    sync_example_file,
 )
 
 
@@ -75,7 +76,11 @@ def test_extraction_config_uses_default_model_when_legacy_profile_aliases_remove
 
     extraction_config = ExtractionConfig.from_profile(profile)
 
+    assert DEFAULT_MODEL_ID == "codex/gpt-6.2-sol"
     assert extraction_config.extract_model_id == DEFAULT_MODEL_ID
+    assert extraction_config.summarize_model_id == DEFAULT_MODEL_ID
+    assert extraction_config.self_consistency_model_id == DEFAULT_MODEL_ID
+    assert extraction_config.validation_model_id == DEFAULT_MODEL_ID
 
 
 def test_main_exits_nonzero_when_single_profile_fails(tmp_path, monkeypatch):
@@ -110,3 +115,28 @@ def test_migrate_env_file_does_not_report_existing_destination_as_moved(
 
     assert migrate_env_file(source_dir) is None
     assert source_env.exists()
+
+
+def test_optional_example_permission_failure_does_not_block_cli(tmp_path, monkeypatch):
+    config_dir = tmp_path / "config"
+    monkeypatch.setattr("parsemedicalexams.config.DEFAULT_CONFIG_DIR", config_dir)
+
+    def denied_copy(*_):
+        raise PermissionError("synthetic filesystem restriction")
+
+    monkeypatch.setattr("parsemedicalexams.config.shutil.copy2", denied_copy)
+    monkeypatch.setattr(
+        cli, "parse_args", lambda: SimpleNamespace(profile="test", list_profiles=False)
+    )
+    monkeypatch.setattr(cli, "migrate_profiles", lambda *_: [])
+    monkeypatch.setattr(cli, "migrate_env_file", lambda *_: None)
+    profiles_run = []
+    monkeypatch.setattr(
+        cli, "run_profile", lambda name, _: profiles_run.append(name) or True
+    )
+
+    cli.main()
+
+    assert profiles_run == ["test"]
+    assert sync_example_file(tmp_path / ".env.example", config_dir / ".env.example") is None
+    assert not (config_dir / ".env.example").exists()

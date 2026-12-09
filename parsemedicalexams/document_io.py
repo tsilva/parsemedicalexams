@@ -234,7 +234,9 @@ def remove_skip_marker(doc_output_dir: Path) -> None:
         marker.unlink()
 
 
-def pdf_copy_is_current(source_pdf: Path, copied_pdf: Path) -> bool:
+def pdf_copy_is_current(
+    source_pdf: Path, copied_pdf: Path, *, verify_content: bool = False
+) -> bool:
     """Return True when the copied PDF still matches the source PDF bytes."""
     if not copied_pdf.exists():
         return False
@@ -244,7 +246,7 @@ def pdf_copy_is_current(source_pdf: Path, copied_pdf: Path) -> bool:
     if source_stat.st_size != copied_stat.st_size:
         return False
     # Cloud-backed filesystems can preserve mtimes with tiny rounding drift.
-    if abs(source_stat.st_mtime_ns - copied_stat.st_mtime_ns) <= 1_000:
+    if not verify_content and abs(source_stat.st_mtime_ns - copied_stat.st_mtime_ns) <= 1_000:
         return True
     return _files_have_same_content(source_pdf, copied_pdf)
 
@@ -552,7 +554,9 @@ def _validate_existing_summary_file(summary_path: Path) -> list[str]:
     return problems
 
 
-def get_document_output_issue(pdf_path: Path, output_path: Path) -> str | None:
+def get_document_output_issue(
+    pdf_path: Path, output_path: Path, *, verify_source_content: bool = False
+) -> str | None:
     """Return why a document output is incomplete, or None when it is complete."""
     doc_stem = pdf_path.stem
     doc_output_dir = output_path / doc_stem
@@ -562,7 +566,7 @@ def get_document_output_issue(pdf_path: Path, output_path: Path) -> str | None:
     copied_pdf = doc_output_dir / pdf_path.name
     if not copied_pdf.exists():
         return "missing copied source PDF"
-    if not pdf_copy_is_current(pdf_path, copied_pdf):
+    if not pdf_copy_is_current(pdf_path, copied_pdf, verify_content=verify_source_content):
         return "source PDF changed since last processing"
 
     if skip_marker_path(doc_output_dir).exists():
@@ -745,10 +749,10 @@ def save_document_summary(
     write_markdown_with_frontmatter(summary_path, frontmatter, summary.strip() + "\n")
 
 
-def copy_source_pdf(source_pdf: Path, doc_output_dir: Path) -> None:
+def copy_source_pdf(source_pdf: Path, doc_output_dir: Path, *, force: bool = False) -> None:
     """Copy or refresh the source PDF inside a document output directory."""
     copied_pdf = doc_output_dir / source_pdf.name
-    if pdf_copy_is_current(source_pdf, copied_pdf):
+    if not force and pdf_copy_is_current(source_pdf, copied_pdf):
         return
     try:
         _make_generated_file_writable(copied_pdf)

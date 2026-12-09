@@ -11,6 +11,7 @@ from typing import TypeVar
 import yaml  # type: ignore[import-untyped]
 from dotenv import dotenv_values
 
+from parsemedicalexams.agentbridge import DEFAULT_MODEL_ID
 from parsemedicalexams.agentbridge import base_url as gateway_base_url
 
 logger = logging.getLogger(__name__)
@@ -20,8 +21,6 @@ APP_NAME = "parsemedicalexams"
 DEFAULT_CONFIG_DIR = Path.home() / ".config" / APP_NAME
 LEGACY_CONFIG_DIR = Path.home() / ".config" / "medicalexamsparser"
 PROFILE_EXTENSIONS = (".yaml", ".yml", ".json")
-DEFAULT_MODEL_ID = "google/gemini-3.7-flash"
-DEFAULT_VALIDATION_MODEL_ID = "anthropic/claude-haiku-4.5"
 DEFAULT_OPENROUTER_BASE_URL = "http://127.0.0.1:8082/api/v1"
 DEFAULT_N_EXTRACTIONS = 1
 DEFAULT_MAX_WORKERS = 1
@@ -116,10 +115,14 @@ def migrate_env_file(*source_dirs: Path) -> Path | None:
     return None
 
 
-def sync_example_file(source_path: Path, target_path: Path) -> Path:
-    """Copy an example file into the config directory."""
+def sync_example_file(source_path: Path, target_path: Path) -> Path | None:
+    """Copy optional example settings when filesystem permissions allow it."""
     ensure_config_dir()
-    shutil.copy2(source_path, target_path)
+    try:
+        shutil.copy2(source_path, target_path)
+    except PermissionError:
+        logger.debug("Skipping optional example settings: filesystem access denied")
+        return None
     return target_path
 
 
@@ -424,7 +427,7 @@ class ExtractionConfig:
             validation_model_id=(
                 profile.validation_model_id
                 or shared_env.get("VALIDATION_MODEL_ID")
-                or DEFAULT_VALIDATION_MODEL_ID
+                or DEFAULT_MODEL_ID
             ),
             max_workers=profile.max_workers,
             summarize_max_input_tokens=profile.summarize_max_input_tokens,

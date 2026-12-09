@@ -29,10 +29,10 @@ Edit `~/.config/parsemedicalexams/.env` with your model IDs and optional gateway
 
 ```dotenv
 AGENTBRIDGE_API_KEY=your_api_key
-EXTRACT_MODEL_ID=google/gemini-3.7-flash
-SUMMARIZE_MODEL_ID=google/gemini-3.7-flash
-SELF_CONSISTENCY_MODEL_ID=google/gemini-3.7-flash
-VALIDATION_MODEL_ID=anthropic/claude-haiku-4.5
+EXTRACT_MODEL_ID=codex/gpt-6.2-sol
+SUMMARIZE_MODEL_ID=codex/gpt-6.2-sol
+SELF_CONSISTENCY_MODEL_ID=codex/gpt-6.2-sol
+VALIDATION_MODEL_ID=codex/gpt-6.2-sol
 ```
 
 Edit `~/.config/parsemedicalexams/myprofile.yaml` with your input and output folders:
@@ -49,6 +49,10 @@ locale: "pt-PT"
 ```
 
 Run the parser:
+
+At startup, the CLI refreshes a convenience copy of the example settings. If
+filesystem permissions block that optional copy, processing continues with the
+configured profile and environment.
 
 ```bash
 parsemedicalexams --profile myprofile
@@ -104,6 +108,12 @@ unchanged.
 
 ## Commands
 
+An unchanged profile reports **Up to date** before opening a model client or
+validating PDFs and images again. The parser reuses content hashes for
+unchanged source files and checks metadata for previously validated output
+bundles. A missing or modified artifact runs the existing validation and repair
+path. Explicit audits, reprocessing, and summary regeneration run normally.
+
 ```bash
 parsemedicalexams --list-profiles              # list profiles in ~/.config/parsemedicalexams
 parsemedicalexams --profile myprofile          # process new or incomplete PDFs
@@ -151,6 +161,10 @@ Page markdown files contain YAML frontmatter for fields such as `exam_date`, `ti
 ![parsemedicalexams architecture diagram](../architecture.png)
 
 ## AgentBridge routing
+
+Classification, transcription, standardization, validation, and summarization
+use `codex/gpt-6.2-sol` with high reasoning by default. Configure model
+overrides in the shared settings or an individual profile.
 
 Model requests use only AgentBridge. Set `AGENTBRIDGE_BASE_URL` to its API root
 (default `http://127.0.0.1:8082/api/v1`). `AGENTBRIDGE_API_KEY` is an optional

@@ -6,6 +6,7 @@ import os
 from urllib.parse import urlparse
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8082/api/v1"
+DEFAULT_MODEL_ID = "codex/gpt-6.2-sol"
 
 
 def base_url(value: str | None = None) -> str:
@@ -28,3 +29,8 @@ def model_id(value: str) -> str:
     ):
         return value
     return f"openrouter/{value}"
+
+
+def reasoning_options(model: str) -> dict[str, str]:
+    """Request high reasoning explicitly for the default model."""
+    return {"reasoning_effort": "high"} if model == DEFAULT_MODEL_ID else {}
