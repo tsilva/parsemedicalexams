@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import pytest
 
 from parsemedicalexams.extraction import (
-    classify_document,
     _create_classification_completion,
+    classify_document,
     score_transcription_confidence,
     validate_transcription,
     vote_on_best_result,
