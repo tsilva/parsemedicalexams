@@ -13,8 +13,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
+import pyvips  # type: ignore[import-untyped]
 import yaml  # type: ignore[import-untyped]
-from PIL import Image  # type: ignore[import-untyped]
 
 from .models import (
     ALLOWED_CATEGORIES,
@@ -31,7 +31,7 @@ from .models import (
     ExamFrontmatter,
     ExamRecord,
 )
-from .utils import preprocess_page_image
+from .utils import preprocess_page_image, read_page_jpeg
 from .validation import (
     determine_page_strategy,
     first_blocking_issue,
@@ -270,13 +270,14 @@ def _sha256_digest(path: Path) -> bytes:
 def count_pdf_pages(pdf_path: Path) -> int:
     """Count pages in a PDF, using metadata tools before raster fallback."""
     try:
-        from pdf2image import pdfinfo_from_path  # type: ignore[import-not-found]
-
-        info = pdfinfo_from_path(str(pdf_path))
-        pages = info.get("Pages")
-        if isinstance(pages, int) and pages > 0:
-            return pages
-    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+        info = subprocess.run(
+            ["pdfinfo", str(pdf_path.resolve())], capture_output=True, check=True,
+            text=True, env={**os.environ, "LC_ALL": "C"},
+        )
+        match = re.search(r"^Pages:\s+([0-9]+)\s*$", info.stdout, re.MULTILINE)
+        if match and int(match[1]) > 0:
+            return int(match[1])
+    except (OSError, ValueError, subprocess.CalledProcessError):
         logger.debug("Falling back to raster page counting for %s", pdf_path.name)
 
     return len(convert_pdf_to_images(pdf_path))
@@ -587,8 +588,7 @@ def get_document_output_issue(
         )
     try:
         for image_path in jpg_files:
-            with Image.open(image_path) as image:
-                image.load()
+            read_page_jpeg(image_path)
     except (OSError, ValueError):
         return "corrupt page image"
 
@@ -631,35 +631,23 @@ def is_document_processed(pdf_path: Path, output_path: Path) -> bool:
     return get_document_output_issue(pdf_path, output_path) is None
 
 
-def convert_pdf_to_images(pdf_path: Path) -> list[Image.Image]:
-    """Convert a PDF into PIL images, using pdftoppm as a fallback."""
+def convert_pdf_to_images(pdf_path: Path) -> list[pyvips.Image]:
+    """Render lossless 200 dpi pages with Poppler, preserving numeric page order."""
     validate_local_pdf(pdf_path)
-
-    try:
-        from pdf2image import convert_from_path  # type: ignore[import-not-found]
-
-        return convert_from_path(str(pdf_path))
-    except ModuleNotFoundError:
-        if not shutil.which("pdftoppm"):
-            raise
-
-        with tempfile.TemporaryDirectory() as render_dir:
-            prefix = Path(render_dir) / "page"
-            result = subprocess.run(
-                ["pdftoppm", "-jpeg", "-r", "150", str(pdf_path), str(prefix)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(result.stderr.strip() or "pdftoppm failed")
-
-            image_paths = sorted(Path(render_dir).glob("page-*.jpg"))
-            images = []
-            for image_path in image_paths:
-                with Image.open(image_path) as img:
-                    images.append(img.copy())
-            return images
+    with tempfile.TemporaryDirectory() as render_dir:
+        prefix = Path(render_dir) / "page"
+        result = subprocess.run(
+            ["pdftoppm", "-png", "-r", "200", str(pdf_path.resolve()), str(prefix)],
+            capture_output=True, text=True, check=False,
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr.strip() or "pdftoppm failed")
+        pages = sorted(
+            prefix.parent.glob("page-*.png"), key=lambda path: int(path.stem.split("-")[-1])
+        )
+        if not pages:
+            raise RuntimeError("pdftoppm produced no page images")
+        return [pyvips.Image.pngload_buffer(path.read_bytes(), fail_on="warning") for path in pages]
 
 
 def extract_pdf_page_text(pdf_path: Path, page_num: int) -> str:
@@ -775,7 +763,7 @@ def preprocess_pdf_images_to_temp(pdf_path: Path, doc_stem: str):
     for page_num, page_image in enumerate(convert_pdf_to_images(pdf_path), start=1):
         processed_image = preprocess_page_image(page_image)
         temp_image_path = temp_path / f"{doc_stem}.{page_num:03d}.jpg"
-        processed_image.save(str(temp_image_path), "JPEG", quality=80)
+        processed_image.jpegsave(str(temp_image_path), Q=80, strip=True)
         temp_image_paths.append(temp_image_path)
 
     return temp_dir, temp_image_paths

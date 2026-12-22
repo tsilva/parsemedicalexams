@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import cast
 
-from PIL import Image, ImageEnhance  # type: ignore[import-untyped]
+import pyvips  # type: ignore[import-untyped]
 
 PROMPTS_DIR = Path(__file__).parent.parent / "prompts"
 logger = logging.getLogger(__name__)
@@ -20,17 +20,27 @@ def load_prompt(name: str) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
-def preprocess_page_image(image: Image.Image) -> Image.Image:
-    """Convert image to grayscale, resize, and enhance contrast."""
-    gray_image = image.convert("L")
-    MAX_LONG_SIDE = 1000
-    long_side = max(gray_image.width, gray_image.height)
-    if long_side > MAX_LONG_SIDE:
-        ratio = MAX_LONG_SIDE / long_side
-        new_width = int(gray_image.width * ratio)
-        new_height = int(gray_image.height * ratio)
-        gray_image = gray_image.resize((new_width, new_height), Image.Resampling.LANCZOS)
-    return ImageEnhance.Contrast(gray_image).enhance(2.0)
+def read_page_jpeg(path: Path) -> pyvips.Image:
+    """Fully decode a stored page before accepting it for reuse."""
+    try:
+        return pyvips.Image.jpegload_buffer(path.read_bytes(), fail_on="warning").copy_memory()
+    except pyvips.Error as exc:
+        raise ValueError("Invalid page JPEG") from exc
+
+
+def preprocess_page_image(image: pyvips.Image) -> pyvips.Image:
+    """Apply grayscale, Lanczos downsampling and 2x contrast around the mean."""
+    if image.bands == 1:
+        gray = image
+    else:
+        gray = (image[0] * 0.299 + image[1] * 0.587 + image[2] * 0.114).rint().cast("uchar")
+    ratio = min(1.0, 1000 / max(gray.width, gray.height))
+    if ratio < 1:
+        width = max(1, int(gray.width * ratio))
+        height = max(1, int(gray.height * ratio))
+        gray = gray.resize(width / gray.width, vscale=height / gray.height, kernel="lanczos3")
+    mean = int(gray.avg() + 0.5)
+    return (gray * 2 - mean).cast("uchar").copy(interpretation="b-w")
 
 
 def strip_markdown_fences(text: str) -> str:

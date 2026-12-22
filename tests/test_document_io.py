@@ -3,7 +3,7 @@ import shutil
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
+import pyvips
 
 from parsemedicalexams.document_io import (
     collect_output_assertions,
@@ -222,7 +222,7 @@ def test_get_document_output_issue_rejects_transcription_without_prompt_variant(
     doc_dir = output_path / source_pdf.stem
     doc_dir.mkdir(parents=True)
     shutil.copy2(source_pdf, doc_dir / source_pdf.name)
-    Image.new("RGB", (20, 20)).save(doc_dir / "exam.001.jpg")
+    pyvips.Image.black(20, 20, bands=3).jpegsave(str(doc_dir / "exam.001.jpg"))
     write_markdown_with_frontmatter(
         doc_dir / "exam.001.md",
         {
@@ -270,7 +270,7 @@ def test_get_document_output_issue_accepts_semantic_date_different_from_prefix(
     doc_dir = output_path / source_pdf.stem
     doc_dir.mkdir(parents=True)
     shutil.copy2(source_pdf, doc_dir / source_pdf.name)
-    Image.new("RGB", (20, 20)).save(doc_dir / f"{source_pdf.stem}.001.jpg")
+    pyvips.Image.black(20, 20, bands=3).jpegsave(str(doc_dir / f"{source_pdf.stem}.001.jpg"))
 
     exam = make_exam(
         exam_date="1984-11-16",

@@ -19,8 +19,7 @@ classifiers = [
 
 dependencies = [
     "openai",
-    "pillow>=13.0.0",
-    "pdf2image",
+    "pyvips[binary]>=3.2.0,<4",
     "python-dotenv>=1.2.2",
     "pydantic",
     "pyyaml",

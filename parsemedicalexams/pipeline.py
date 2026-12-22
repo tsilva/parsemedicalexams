@@ -12,7 +12,6 @@ from pathlib import Path
 
 import httpx
 from openai import APIError, OpenAI
-from PIL import Image  # type: ignore[import-untyped]
 from tqdm import tqdm  # type: ignore[import-untyped]
 
 from .config import ExtractionConfig, ProfileConfig
@@ -46,7 +45,7 @@ from .models import ExamRecord
 from .regeneration import regenerate_summaries
 from .standardization import standardize_exam_types
 from .summarization import summarize_document
-from .utils import PROMPTS_DIR, extract_dates_from_text, setup_logging
+from .utils import PROMPTS_DIR, extract_dates_from_text, read_page_jpeg, setup_logging
 from .validation import (
     build_no_readable_text_marker,
     build_non_discrete_chart_marker,
@@ -165,8 +164,7 @@ def reusable_existing_images(
         return False
     try:
         for image_path in image_paths:
-            with Image.open(image_path) as image:
-                image.load()
+            read_page_jpeg(image_path)
     except (OSError, ValueError):
         return False
     return True
@@ -339,9 +337,8 @@ def _transcribe_rotated_image(
 ) -> tuple[str, str, int]:
     """Rotate image 180 degrees and run the standard transcription retry flow."""
     with tempfile.NamedTemporaryFile(suffix=".jpg") as tmp_file:
-        with Image.open(image_path) as img:
-            rotated = img.rotate(180, expand=True)
-            rotated.save(tmp_file.name, "JPEG", quality=80)
+        rotated = read_page_jpeg(image_path).rot180()
+        rotated.jpegsave(tmp_file.name, Q=80, strip=True)
         return transcribe_with_retry(
             image_path=Path(tmp_file.name),
             model_id=model_id,

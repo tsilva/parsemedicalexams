@@ -97,7 +97,7 @@ def test_source_units_preserve_mixed_printed_scales_and_unknown_source():
 
 @pytest.mark.parametrize("bad_stage", ["page", "summary"])
 def test_cached_outputs_reject_source_mass_scale_change(tmp_path, monkeypatch, bad_stage):
-    from PIL import Image
+    import pyvips
 
     import parsemedicalexams.document_io as document_io
     from parsemedicalexams.models import ExamRecord
@@ -108,7 +108,7 @@ def test_cached_outputs_reject_source_mass_scale_change(tmp_path, monkeypatch, b
     folder = output / source.stem
     folder.mkdir(parents=True)
     document_io.copy_source_pdf(source, folder)
-    Image.new("RGB", (10, 10)).save(folder / "synthetic.001.jpg")
+    pyvips.Image.black(10, 10, bands=3).jpegsave(str(folder / "synthetic.001.jpg"))
     text = (
         "Mineral A: 120 mcg/g (ppm). The source reports the concentration in micrograms per gram."
     )

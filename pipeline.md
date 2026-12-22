@@ -53,11 +53,10 @@ Profiles override `.env` paths and optionally model/processing settings. Common 
 **Location:** `pipeline.py → process_single_pdf()`
 
 ```
-pdf2image.convert_from_path(str(pdf_path))       # PIL Image per page
-  → preprocess_page_image(image)                  # utils.py
-      .convert("L")                               # grayscale
-      .resize(...)                                # max 1000px long side, LANCZOS
-      ImageEnhance.Contrast(...).enhance(2.0)     # 2× contrast
+Poppler pdftoppm renders lossless PNG pages at 200 dpi
+  → pyvips converts each page to grayscale
+  → Lanczos3 limits the long side to 1000 pixels
+  → 2× contrast around the mean
   → saved as {doc_stem}.{page_num:03d}.jpg (quality=80)
 ```
 
